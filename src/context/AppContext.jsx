@@ -1,32 +1,62 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 
 const AppContext = createContext(null)
 
 const STORAGE_KEYS = {
   THEME: 'investtesla_theme',
-  USERS: 'investtesla_users',
   SESSION: 'investtesla_session',
-  TRANSACTIONS: 'investtesla_transactions',
-  CHAT_THREADS: 'investtesla_chat_threads',
   GUEST_CHAT_ID: 'investtesla_guest_chat_id',
 }
 
 export const SUPPORT_AGENT_EMAIL = 'support@investtesla.io'
-const DEFAULT_AGENT_ACCOUNT = {
-  id: 'AGENT-01',
-  name: 'investTesla Support',
-  email: SUPPORT_AGENT_EMAIL,
-  password: 'TeslaCare123!',
-  role: 'agent',
-  balance: 0,
-  investedBalance: 0,
-  welcomeBonusClaimed: true,
-  createdAt: '2026-01-01T00:00:00.000Z',
+export const APPROVAL_ADMIN_EMAIL = 'approve@investtesla.io'
+
+const REMOTE_SERVER = (
+  import.meta.env.VITE_SERVER_ENDPOINT ||
+  import.meta.env.VITE_API_URL ||
+  ''
+).replace(/\/+$/, '')
+
+async function fetchJson(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  })
+  const data = await res.json()
+  if (!res.ok && !data.error) {
+    return { ok: false, error: 'Server request failed.', _status: res.status }
+  }
+  return { ...data, _status: res.status }
 }
 
-function generateId(prefix = 'TXN') {
-  const rand = Math.random().toString(36).substring(2, 8).toUpperCase()
-  return `${prefix}-${rand}`
+async function apiRequest(path, options = {}) {
+  const isLocalhost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+
+  // On Vercel/production: call same-origin /api/* (Vercel serverless function -> SERVER_ENDPOINT),
+  // with fallback to direct REMOTE_SERVER if needed.
+  // On localhost dev: try REMOTE_SERVER (Render) first, then fall back to local /api/* (localhost:3001).
+  const targets = isLocalhost && REMOTE_SERVER
+    ? [`${REMOTE_SERVER}${path}`, path, `http://localhost:3001${path}`]
+    : REMOTE_SERVER
+      ? [path, `${REMOTE_SERVER}${path}`]
+      : [path]
+
+  let lastError = null
+  for (const target of targets) {
+    try {
+      const result = await fetchJson(target, options)
+      if (result._status < 500) {
+        return result
+      }
+      lastError = result.error || `Server error (${result._status})`
+    } catch (err) {
+      lastError = err?.message || 'Network error'
+    }
+  }
+
+  return { ok: false, error: lastError || 'Unable to reach server.' }
 }
 
 export function AppProvider({ children }) {
@@ -42,12 +72,14 @@ export function AppProvider({ children }) {
       if (savedSession) {
         const parsed = JSON.parse(savedSession)
         if (parsed?.role === 'agent') return 'agent-reply'
+        if (parsed?.role === 'approval_admin') return 'admin-approve'
         return 'dashboard'
       }
     } catch {
       // ignore
     }
     if (window.location.hash === '#agent-portal') return 'agent-reply'
+    if (window.location.hash === '#admin-approve') return 'admin-approve'
     return 'home'
   })
 
@@ -60,23 +92,10 @@ export function AppProvider({ children }) {
     }
   })
 
-  const [transactions, setTransactions] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS)
-      return saved ? JSON.parse(saved) : []
-    } catch {
-      return []
-    }
-  })
-
-  const [chatThreads, setChatThreads] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.CHAT_THREADS)
-      return saved ? JSON.parse(saved) : []
-    } catch {
-      return []
-    }
-  })
+  const [transactions, setTransactions] = useState([])
+  const [chatThreads, setChatThreads] = useState([])
+  const [customerThread, setCustomerThread] = useState(null)
+  const [adminDeposits, setAdminDeposits] = useState([])
 
   const [guestChatId] = useState(() => {
     const existing = localStorage.getItem(STORAGE_KEYS.GUEST_CHAT_ID)
@@ -108,28 +127,91 @@ export function AppProvider({ children }) {
     }
   }, [user])
 
+  // Sync user balance & transactions from server on mount/session change + poll every 4s for approval updates
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(transactions))
-  }, [transactions])
+    if (!user?.email || user?.role === 'agent' || user?.role === 'approval_admin') return
+    let active = true
+    const syncUser = () => {
+      apiRequest(`/api/user/sync?email=${encodeURIComponent(user.email)}`)
+        .then((data) => {
+          if (!active || !data?.ok) return
+          setUser(data.user)
+          setTransactions(data.transactions || [])
+        })
+        .catch(() => {})
+    }
+    syncUser()
+    const interval = setInterval(syncUser, 4000)
+    return () => {
+      active = false
+      clearInterval(interval)
+    }
+  }, [user?.email, user?.role])
+
+  const userRole = user?.role
+  const userEmail = user?.email
+  const activeChatThreadId = user ? user.email : guestChatId
+
+  const refreshAdminDeposits = useCallback(async () => {
+    if (userRole !== 'approval_admin' || !userEmail) return
+    try {
+      const data = await apiRequest(
+        `/api/admin/deposits?adminEmail=${encodeURIComponent(userEmail)}`
+      )
+      if (data?.ok) {
+        setAdminDeposits(data.deposits || [])
+      }
+    } catch {
+      // ignore transient polling error
+    }
+  }, [userRole, userEmail])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.CHAT_THREADS, JSON.stringify(chatThreads))
-  }, [chatThreads])
+    if (userRole !== 'approval_admin') return
+    const t = setTimeout(() => {
+      refreshAdminDeposits()
+    }, 0)
+    const interval = setInterval(refreshAdminDeposits, 2500)
+    return () => {
+      clearTimeout(t)
+      clearInterval(interval)
+    }
+  }, [userRole, refreshAdminDeposits])
 
-  // Real-time cross-tab sync for support chat & replies
-  useEffect(() => {
-    const handleStorage = (e) => {
-      if (e.key === STORAGE_KEYS.CHAT_THREADS && e.newValue) {
-        try {
-          setChatThreads(JSON.parse(e.newValue))
-        } catch {
-          // ignore malformed storage
+  const refreshChats = useCallback(async () => {
+    try {
+      if (userRole === 'agent') {
+        const data = await apiRequest('/api/chats?role=agent')
+        if (data?.ok) {
+          setChatThreads(data.threads || [])
+        }
+      } else {
+        const data = await apiRequest(
+          `/api/chats?threadId=${encodeURIComponent(activeChatThreadId)}`
+        )
+        if (data?.ok) {
+          setCustomerThread(data.thread || null)
         }
       }
+    } catch {
+      // ignore transient network errors during polling
     }
-    window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
-  }, [])
+  }, [userRole, activeChatThreadId])
+
+  // Poll server every 2.5s when agent is on Support Desk or customer has chat open
+  useEffect(() => {
+    const shouldPoll = user?.role === 'agent' || chatOpen || currentPage === 'agent-reply'
+    if (!shouldPoll) return
+
+    const initialTimer = setTimeout(() => {
+      refreshChats()
+    }, 0)
+    const interval = setInterval(refreshChats, 2500)
+    return () => {
+      clearTimeout(initialTimer)
+      clearInterval(interval)
+    }
+  }, [user?.role, chatOpen, currentPage, refreshChats])
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
@@ -141,261 +223,138 @@ export function AppProvider({ children }) {
     }
     if (page === 'agent-reply') {
       window.location.hash = 'agent-portal'
-    } else if (window.location.hash === '#agent-portal') {
+    } else if (page === 'admin-approve') {
+      window.location.hash = 'admin-approve'
+    } else if (window.location.hash === '#agent-portal' || window.location.hash === '#admin-approve') {
       window.history.replaceState(null, '', window.location.pathname)
     }
     setCurrentPage(page)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const getStoredUsers = () => {
+  const signup = async ({ name, email, password }) => {
     try {
-      const raw = localStorage.getItem(STORAGE_KEYS.USERS)
-      const parsed = raw ? JSON.parse(raw) : []
-      if (!parsed.some((u) => u.email === SUPPORT_AGENT_EMAIL)) {
-        return [DEFAULT_AGENT_ACCOUNT, ...parsed]
-      }
-      return parsed
+      const res = await apiRequest('/api/auth/signup', {
+        method: 'POST',
+        body: JSON.stringify({ name, email, password }),
+      })
+      if (!res.ok) return { ok: false, error: res.error || 'Could not create account.' }
+
+      setUser(res.user)
+      setTransactions(res.transactions || [])
+      setShowWelcomeModal(true)
+      navigate('dashboard')
+      return { ok: true }
     } catch {
-      return [DEFAULT_AGENT_ACCOUNT]
+      return { ok: false, error: 'Unable to reach server. Please try again.' }
     }
   }
 
-  const saveStoredUsers = (usersList) => {
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(usersList))
-  }
+  const signin = async ({ email, password }) => {
+    try {
+      const res = await apiRequest('/api/auth/signin', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      })
+      if (!res.ok) return { ok: false, error: res.error || 'Invalid credentials.' }
 
-  const ensureWelcomeBonus = (account) => {
-    const userTxns = transactions.filter((t) => t.userEmail === account.email)
-    const hasBonus = userTxns.some((t) => t.type === 'bonus')
-
-    if (!account.welcomeBonusClaimed && !hasBonus) {
-      const bonusTxn = {
-        id: generateId('BON'),
-        userEmail: account.email,
-        type: 'bonus',
-        title: 'investTesla Welcome Bonus',
-        method: 'Platform Credit',
-        amount: 500,
-        status: 'Completed',
-        date: new Date().toISOString(),
-        reference: 'WELCOME-500',
+      setUser(res.user)
+      if (res.user.role === 'agent') {
+        setTransactions([])
+        setShowWelcomeModal(false)
+        navigate('agent-reply')
+        return { ok: true, role: 'agent' }
       }
-      const updatedUser = {
-        ...account,
-        balance: Number(account.balance || 0) + 500,
-        welcomeBonusClaimed: true,
+      if (res.user.role === 'approval_admin') {
+        setTransactions([])
+        setShowWelcomeModal(false)
+        navigate('admin-approve')
+        return { ok: true, role: 'approval_admin' }
       }
-      setTransactions((prev) => [bonusTxn, ...prev])
-      return updatedUser
+
+      setTransactions(res.transactions || [])
+      setShowWelcomeModal(true)
+      navigate('dashboard')
+      return { ok: true, role: 'investor' }
+    } catch {
+      return { ok: false, error: 'Unable to reach server. Please try again.' }
     }
-    return account
   }
 
-  const signup = ({ name, email, password }) => {
-    const normalizedEmail = email.trim().toLowerCase()
-    const users = getStoredUsers()
-    if (users.some((u) => u.email === normalizedEmail)) {
-      return { ok: false, error: 'An account with this email already exists. Please sign in.' }
+  const demoSignin = async () => {
+    try {
+      const res = await apiRequest('/api/auth/demo', { method: 'POST' })
+      if (!res.ok) return
+      setUser(res.user)
+      setTransactions(res.transactions || [])
+      setShowWelcomeModal(true)
+      navigate('dashboard')
+    } catch {
+      // ignore
     }
-
-    const newUser = {
-      id: generateId('USR'),
-      name: name.trim(),
-      email: normalizedEmail,
-      password,
-      balance: 0,
-      investedBalance: 0,
-      welcomeBonusClaimed: false,
-      createdAt: new Date().toISOString(),
-    }
-
-    const creditedUser = ensureWelcomeBonus(newUser)
-    saveStoredUsers([...users, creditedUser])
-    setUser(creditedUser)
-    setShowWelcomeModal(true)
-    navigate('dashboard')
-    return { ok: true }
-  }
-
-  const signin = ({ email, password }) => {
-    const normalizedEmail = email.trim().toLowerCase()
-    const users = getStoredUsers()
-    const found = users.find((u) => u.email === normalizedEmail && u.password === password)
-    if (!found) {
-      return { ok: false, error: 'Invalid email or password. Try again or create a new account.' }
-    }
-
-    if (found.email === SUPPORT_AGENT_EMAIL || found.role === 'agent') {
-      const agentAccount = { ...found, role: 'agent' }
-      setUser(agentAccount)
-      setShowWelcomeModal(false)
-      navigate('agent-reply')
-      return { ok: true, role: 'agent' }
-    }
-
-    const creditedUser = ensureWelcomeBonus(found)
-    const updatedUsers = users.map((u) => (u.email === creditedUser.email ? creditedUser : u))
-    saveStoredUsers(updatedUsers)
-    setUser(creditedUser)
-    setShowWelcomeModal(true)
-    navigate('dashboard')
-    return { ok: true, role: 'investor' }
-  }
-
-  const demoSignin = () => {
-    const demoEmail = 'elon.investor@investtesla.io'
-    const users = getStoredUsers()
-    let demoUser = users.find((u) => u.email === demoEmail)
-
-    if (!demoUser) {
-      demoUser = {
-        id: 'USR-DEMO01',
-        name: 'Alex Mercer',
-        email: demoEmail,
-        password: 'DemoUser123!',
-        balance: 0,
-        investedBalance: 1250,
-        welcomeBonusClaimed: false,
-        createdAt: new Date().toISOString(),
-      }
-      const credited = ensureWelcomeBonus(demoUser)
-      saveStoredUsers([...users, credited])
-      demoUser = credited
-    } else {
-      demoUser = ensureWelcomeBonus(demoUser)
-      saveStoredUsers(users.map((u) => (u.email === demoUser.email ? demoUser : u)))
-    }
-
-    setUser(demoUser)
-    setShowWelcomeModal(true)
-    navigate('dashboard')
   }
 
   const signout = () => {
     setUser(null)
+    setTransactions([])
     setShowWelcomeModal(false)
     navigate('home')
   }
 
-  const syncUserUpdate = (updatedUser) => {
-    setUser(updatedUser)
-    const users = getStoredUsers()
-    saveStoredUsers(users.map((u) => (u.email === updatedUser.email ? updatedUser : u)))
-  }
-
-  const userTransactions = user
-    ? transactions.filter((t) => t.userEmail === user.email)
-    : []
-
-  const hasDeposited = userTransactions.some(
+  const hasDeposited = transactions.some(
     (t) => t.type === 'deposit' && t.status === 'Completed'
   )
 
-  const depositFunds = ({ amount, method = 'Bitcoin (BTC)', details }) => {
+  const depositFunds = async ({ amount, method = 'Bitcoin (BTC)', details }) => {
     if (!user) return { ok: false, error: 'Please sign in first.' }
-    const numAmount = Number(amount)
-    if (!numAmount || numAmount <= 0) {
-      return { ok: false, error: 'Enter a valid deposit amount.' }
+    try {
+      const res = await apiRequest('/api/transactions/deposit', {
+        method: 'POST',
+        body: JSON.stringify({ email: user.email, amount, method, details }),
+      })
+      if (!res.ok) return { ok: false, error: res.error }
+      setUser(res.user)
+      setTransactions(res.transactions || [])
+      return { ok: true, transaction: res.transaction }
+    } catch {
+      return { ok: false, error: 'Unable to reach server.' }
     }
-
-    const txn = {
-      id: generateId('DEP'),
-      userEmail: user.email,
-      type: 'deposit',
-      title: `Crypto Deposit (${method})`,
-      method,
-      details,
-      amount: numAmount,
-      status: 'Completed',
-      date: new Date().toISOString(),
-      reference: generateId('BTC'),
-    }
-
-    const updatedUser = {
-      ...user,
-      balance: Number((Number(user.balance) + numAmount).toFixed(2)),
-    }
-    setTransactions((prev) => [txn, ...prev])
-    syncUserUpdate(updatedUser)
-    return { ok: true, transaction: txn }
   }
 
-  const withdrawFunds = ({ amount, method, destination }) => {
+  const withdrawFunds = async ({ amount, method, destination }) => {
     if (!user) return { ok: false, error: 'Please sign in first.' }
-    if (!hasDeposited) {
-      return {
-        ok: false,
-        error: 'You must complete at least one Crypto (BTC) deposit before making a withdrawal.',
-      }
+    try {
+      const res = await apiRequest('/api/transactions/withdraw', {
+        method: 'POST',
+        body: JSON.stringify({ email: user.email, amount, method, destination }),
+      })
+      if (!res.ok) return { ok: false, error: res.error }
+      setUser(res.user)
+      setTransactions(res.transactions || [])
+      setWithdrawPreset('')
+      return { ok: true, transaction: res.transaction }
+    } catch {
+      return { ok: false, error: 'Unable to reach server.' }
     }
-    const numAmount = Number(amount)
-    if (!numAmount || numAmount <= 0) {
-      return { ok: false, error: 'Enter a valid withdrawal amount.' }
-    }
-    if (numAmount > Number(user.balance)) {
-      return { ok: false, error: 'Insufficient available balance for this withdrawal.' }
-    }
-
-    const txn = {
-      id: generateId('WDR'),
-      userEmail: user.email,
-      type: 'withdrawal',
-      title: `Withdrawal to ${method}`,
-      method,
-      details: destination,
-      amount: -numAmount,
-      status: 'Processing',
-      date: new Date().toISOString(),
-      reference: generateId('PAY'),
-    }
-
-    const updatedUser = {
-      ...user,
-      balance: Number((Number(user.balance) - numAmount).toFixed(2)),
-    }
-    setTransactions((prev) => [txn, ...prev])
-    syncUserUpdate(updatedUser)
-    setWithdrawPreset('')
-    return { ok: true, transaction: txn }
   }
 
-  const investInPlan = ({ planName, amount }) => {
+  const investInPlan = async ({ planName, amount }) => {
     if (!user) return { ok: false, error: 'Please sign in first.' }
-    const numAmount = Number(amount)
-    if (!numAmount || numAmount <= 0) {
-      return { ok: false, error: 'Enter a valid investment amount.' }
+    try {
+      const res = await apiRequest('/api/transactions/invest', {
+        method: 'POST',
+        body: JSON.stringify({ email: user.email, planName, amount }),
+      })
+      if (!res.ok) return { ok: false, error: res.error }
+      setUser(res.user)
+      setTransactions(res.transactions || [])
+      return { ok: true, transaction: res.transaction }
+    } catch {
+      return { ok: false, error: 'Unable to reach server.' }
     }
-    if (numAmount > Number(user.balance)) {
-      return { ok: false, error: 'Insufficient available balance. Please deposit funds first.' }
-    }
-
-    const txn = {
-      id: generateId('INV'),
-      userEmail: user.email,
-      type: 'investment',
-      title: `Invested in ${planName}`,
-      method: 'Tesla Portfolio',
-      amount: -numAmount,
-      status: 'Completed',
-      date: new Date().toISOString(),
-      reference: generateId('TSLA'),
-    }
-
-    const updatedUser = {
-      ...user,
-      balance: Number((Number(user.balance) - numAmount).toFixed(2)),
-      investedBalance: Number((Number(user.investedBalance || 0) + numAmount).toFixed(2)),
-    }
-    setTransactions((prev) => [txn, ...prev])
-    syncUserUpdate(updatedUser)
-    return { ok: true, transaction: txn }
   }
 
-  // Support Chat & Agent Reply functions
-  const activeChatThreadId = user ? user.email : guestChatId
-
-  const activeChatThread = chatThreads.find((t) => t.id === activeChatThreadId) || {
+  const activeChatThread = customerThread || {
     id: activeChatThreadId,
     customerName: user ? user.name : 'Visitor',
     customerEmail: user ? user.email : 'Guest Session',
@@ -411,78 +370,96 @@ export function AppProvider({ children }) {
     ],
   }
 
-  const sendCustomerMessage = (text) => {
+  const sendCustomerMessage = async (text) => {
     const trimmed = text.trim()
     if (!trimmed) return
 
-    const newMsg = {
-      id: generateId('MSG'),
-      sender: 'customer',
-      senderName: user ? user.name : 'Visitor',
-      text: trimmed,
-      timestamp: new Date().toISOString(),
-    }
-
-    setChatThreads((prev) => {
-      const exists = prev.find((t) => t.id === activeChatThreadId)
-      if (exists) {
-        return prev.map((t) =>
-          t.id === activeChatThreadId
-            ? {
-                ...t,
-                customerName: user ? user.name : t.customerName,
-                customerEmail: user ? user.email : t.customerEmail,
-                unreadByAgent: (t.unreadByAgent || 0) + 1,
-                updatedAt: new Date().toISOString(),
-                messages: [...t.messages, newMsg],
-              }
-            : t
-        )
-      }
-      return [
-        {
-          id: activeChatThreadId,
+    try {
+      const res = await apiRequest('/api/chats/message', {
+        method: 'POST',
+        body: JSON.stringify({
+          threadId: activeChatThreadId,
           customerName: user ? user.name : 'Visitor',
           customerEmail: user ? user.email : 'Guest Session',
-          unreadByAgent: 1,
-          updatedAt: new Date().toISOString(),
-          messages: [...activeChatThread.messages, newMsg],
-        },
-        ...prev,
-      ]
-    })
+          text: trimmed,
+        }),
+      })
+      if (res?.ok && res.thread) {
+        setCustomerThread(res.thread)
+      }
+    } catch {
+      // ignore
+    }
   }
 
-  const sendAgentReply = (threadId, text) => {
+  const sendAgentReply = async (threadId, text) => {
     const trimmed = text.trim()
     if (!trimmed || user?.role !== 'agent') return
 
-    const replyMsg = {
-      id: generateId('MSG'),
-      sender: 'agent',
-      senderName: user.name || 'investTesla Support',
-      text: trimmed,
-      timestamp: new Date().toISOString(),
+    try {
+      const res = await apiRequest('/api/chats/reply', {
+        method: 'POST',
+        body: JSON.stringify({
+          threadId,
+          agentEmail: user.email,
+          agentName: user.name || 'investTesla Support',
+          text: trimmed,
+        }),
+      })
+      if (res?.ok && res.thread) {
+        setChatThreads((prev) =>
+          prev.map((t) => (t.id === threadId ? res.thread : t))
+        )
+      }
+    } catch {
+      // ignore
     }
-
-    setChatThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId
-          ? {
-              ...t,
-              unreadByAgent: 0,
-              updatedAt: new Date().toISOString(),
-              messages: [...t.messages, replyMsg],
-            }
-          : t
-      )
-    )
   }
 
-  const markThreadReadByAgent = (threadId) => {
+  const markThreadReadByAgent = async (threadId) => {
     setChatThreads((prev) =>
       prev.map((t) => (t.id === threadId ? { ...t, unreadByAgent: 0 } : t))
     )
+    try {
+      await apiRequest('/api/chats/read', {
+        method: 'POST',
+        body: JSON.stringify({ threadId }),
+      })
+    } catch {
+      // ignore
+    }
+  }
+
+  const approveDeposit = async (transactionId) => {
+    if (user?.role !== 'approval_admin') return { ok: false, error: 'Unauthorized' }
+    try {
+      const res = await apiRequest('/api/admin/deposits/approve', {
+        method: 'POST',
+        body: JSON.stringify({ adminEmail: user.email, transactionId }),
+      })
+      if (res?.ok) {
+        setAdminDeposits(res.deposits || [])
+      }
+      return res
+    } catch {
+      return { ok: false, error: 'Unable to reach server.' }
+    }
+  }
+
+  const rejectDeposit = async (transactionId) => {
+    if (user?.role !== 'approval_admin') return { ok: false, error: 'Unauthorized' }
+    try {
+      const res = await apiRequest('/api/admin/deposits/reject', {
+        method: 'POST',
+        body: JSON.stringify({ adminEmail: user.email, transactionId }),
+      })
+      if (res?.ok) {
+        setAdminDeposits(res.deposits || [])
+      }
+      return res
+    } catch {
+      return { ok: false, error: 'Unable to reach server.' }
+    }
   }
 
   return (
@@ -497,7 +474,7 @@ export function AppProvider({ children }) {
         signin,
         demoSignin,
         signout,
-        transactions: userTransactions,
+        transactions,
         hasDeposited,
         depositFunds,
         withdrawFunds,
@@ -513,6 +490,11 @@ export function AppProvider({ children }) {
         sendCustomerMessage,
         sendAgentReply,
         markThreadReadByAgent,
+        refreshChats,
+        adminDeposits,
+        refreshAdminDeposits,
+        approveDeposit,
+        rejectDeposit,
       }}
     >
       {children}

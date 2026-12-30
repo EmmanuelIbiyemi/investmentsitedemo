@@ -65,6 +65,11 @@ export default function Footer() {
                   Staff Agent Reply Portal
                 </button>
               </li> */}
+              <li>
+                <button onClick={() => navigate('admin-approve')} className="hover:text-red-600 dark:hover:text-red-400 cursor-pointer">
+                  Deposit Approval Admin
+                </button>
+              </li>
             </ul>
           </div>
 

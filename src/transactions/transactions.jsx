@@ -114,7 +114,9 @@ export default function Transactions() {
                       className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                         txn.status === 'Completed'
                           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          : txn.status === 'Rejected'
+                            ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                       }`}
                     >
                       {txn.status}

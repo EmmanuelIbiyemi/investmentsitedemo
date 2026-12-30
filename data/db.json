@@ -1,0 +1,64 @@
+{
+  "users": [
+    {
+      "id": "AGENT-01",
+      "name": "investTesla Support",
+      "email": "support@investtesla.io",
+      "password": "TeslaCare123!",
+      "role": "agent",
+      "balance": 0,
+      "investedBalance": 0,
+      "welcomeBonusClaimed": true,
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "ADMIN-APP-01",
+      "name": "investTesla Deposit Approval Admin",
+      "email": "approve@investtesla.io",
+      "password": "TeslaApprove2026!",
+      "role": "approval_admin",
+      "balance": 0,
+      "investedBalance": 0,
+      "welcomeBonusClaimed": true,
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "USR-2DQUQQ",
+      "name": "Johnson",
+      "email": "johnson@gmail.com",
+      "password": "123456",
+      "role": "investor",
+      "balance": 500,
+      "investedBalance": 0,
+      "welcomeBonusClaimed": true,
+      "createdAt": "2026-12-30T22:46:14.317Z"
+    }
+  ],
+  "transactions": [
+    {
+      "id": "DEP-ZWP4RX",
+      "userEmail": "johnson@gmail.com",
+      "userName": "Johnson",
+      "type": "deposit",
+      "title": "Crypto Deposit (Bitcoin (BTC))",
+      "method": "Bitcoin (BTC)",
+      "details": "BTC Deposit to bc1quhrj3wzg...",
+      "amount": 100,
+      "status": "Pending",
+      "date": "2026-12-30T22:46:26.772Z",
+      "reference": "BTC-FYJZPY"
+    },
+    {
+      "id": "BON-XAIVO7",
+      "userEmail": "johnson@gmail.com",
+      "type": "bonus",
+      "title": "investTesla Welcome Bonus",
+      "method": "Platform Credit",
+      "amount": 500,
+      "status": "Completed",
+      "date": "2026-12-30T22:46:14.317Z",
+      "reference": "WELCOME-500"
+    }
+  ],
+  "chatThreads": []
+}

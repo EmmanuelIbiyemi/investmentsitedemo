@@ -23,10 +23,10 @@ export default function Deposit() {
     }
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setStatus({ type: '', text: '' })
-    const res = depositFunds({
+    const res = await depositFunds({
       amount,
       method: 'Bitcoin (BTC)',
       details: txHash.trim() ? `BTC TXID: ${txHash.trim()}` : `BTC Deposit to ${BTC_WALLET_ADDRESS.slice(0, 12)}...`,
@@ -36,7 +36,7 @@ export default function Deposit() {
     } else {
       setStatus({
         type: 'success',
-        text: `Bitcoin (BTC) deposit of $${Number(amount).toFixed(2)} confirmed! Withdrawals are now unlocked.`,
+        text: `Bitcoin (BTC) deposit of $${Number(amount).toFixed(2)} submitted and is Pending Admin Approval. Once approved, your balance will update and withdrawals will unlock.`,
       })
       setTxHash('')
     }

@@ -38,10 +38,10 @@ export default function Dashboard() {
 
   const totalValue = Number(user.balance) + Number(user.investedBalance || 0)
 
-  const handleInvest = (e) => {
+  const handleInvest = async (e) => {
     e.preventDefault()
     setFeedback({ type: '', text: '' })
-    const res = investInPlan({ planName: selectedPlan.name, amount: investAmount })
+    const res = await investInPlan({ planName: selectedPlan.name, amount: investAmount })
     if (!res.ok) {
       setFeedback({ type: 'error', text: res.error })
     } else {

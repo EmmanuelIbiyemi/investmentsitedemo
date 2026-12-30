@@ -17,7 +17,7 @@ export default function Withdrawal() {
 
   if (!user) return null
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setStatus({ type: '', text: '' })
 
@@ -34,7 +34,7 @@ export default function Withdrawal() {
       return
     }
 
-    const res = withdrawFunds({
+    const res = await withdrawFunds({
       amount,
       method: selectedMethod.id,
       destination: destination.trim(),

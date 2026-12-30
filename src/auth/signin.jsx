@@ -8,14 +8,14 @@ export default function SignIn() {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
     if (!email.trim() || !password) {
       setError('Please enter both your email and password.')
       return
     }
-    const res = signin({ email, password })
+    const res = await signin({ email, password })
     if (!res.ok) {
       setError(res.error)
     }

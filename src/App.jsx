@@ -14,6 +14,7 @@ import Withdrawal from './transactions/withdrawal'
 import Transactions from './transactions/transactions'
 import Chatbot from './home/chatbot'
 import ReplyPortal from './chatreply/reply'
+import AdminApprove from './payments/admin_approve'
 
 function AppRouter() {
   const { currentPage, user } = useApp()
@@ -42,6 +43,8 @@ function AppRouter() {
         return user ? <Transactions /> : <SignIn />
       case 'agent-reply':
         return <ReplyPortal />
+      case 'admin-approve':
+        return <AdminApprove />
       default:
         return <HomePage />
     }

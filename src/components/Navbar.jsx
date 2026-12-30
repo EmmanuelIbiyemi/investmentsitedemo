@@ -13,15 +13,18 @@ export default function Navbar() {
   ]
 
   const isAgent = user?.role === 'agent'
+  const isApprovalAdmin = user?.role === 'approval_admin'
 
   const userLinks = isAgent
     ? [{ id: 'agent-reply', label: 'Support Reply Desk' }]
-    : [
-        { id: 'dashboard', label: 'Dashboard' },
-        { id: 'deposit', label: 'Deposit' },
-        { id: 'withdrawal', label: 'Payment / Withdraw' },
-        { id: 'transactions', label: 'Transactions' },
-      ]
+    : isApprovalAdmin
+      ? [{ id: 'admin-approve', label: 'Deposit Approvals' }]
+      : [
+          { id: 'dashboard', label: 'Dashboard' },
+          { id: 'deposit', label: 'Deposit' },
+          { id: 'withdrawal', label: 'Payment / Withdraw' },
+          { id: 'transactions', label: 'Transactions' },
+        ]
 
   const handleNav = (page) => {
     navigate(page)
@@ -109,7 +112,7 @@ export default function Navbar() {
 
           {user ? (
             <div className="hidden sm:flex items-center gap-2.5">
-              {!isAgent && (
+              {!isAgent && !isApprovalAdmin && (
                 <button
                   onClick={() => handleNav('dashboard')}
                   className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200 cursor-pointer"

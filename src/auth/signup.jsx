@@ -10,7 +10,7 @@ export default function SignUp() {
   const [agreed, setAgreed] = useState(true)
   const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
 
@@ -31,7 +31,7 @@ export default function SignUp() {
       return
     }
 
-    const res = signup({ name, email, password })
+    const res = await signup({ name, email, password })
     if (!res.ok) {
       setError(res.error)
     }
