@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   GUEST_CHAT_ID: 'investtesla_guest_chat_id',
 }
 
+export const UNIFIED_ADMIN_EMAIL = 'admin@investtesla.io'
 export const SUPPORT_AGENT_EMAIL = 'support@investtesla.io'
 export const APPROVAL_ADMIN_EMAIL = 'approve@investtesla.io'
 
@@ -71,15 +72,21 @@ export function AppProvider({ children }) {
       const savedSession = localStorage.getItem(STORAGE_KEYS.SESSION)
       if (savedSession) {
         const parsed = JSON.parse(savedSession)
-        if (parsed?.role === 'agent') return 'agent-reply'
-        if (parsed?.role === 'approval_admin') return 'admin-approve'
+        if (
+          parsed?.role === 'admin' ||
+          parsed?.role === 'agent' ||
+          parsed?.role === 'approval_admin'
+        ) {
+          return 'admin-home'
+        }
         return 'dashboard'
       }
     } catch {
       // ignore
     }
-    if (window.location.hash === '#agent-portal') return 'agent-reply'
-    if (window.location.hash === '#admin-approve') return 'admin-approve'
+    if (window.location.hash === '#admin' || window.location.hash === '#agent-portal' || window.location.hash === '#admin-approve') {
+      return 'admin-home'
+    }
     return 'home'
   })
 
@@ -127,12 +134,17 @@ export function AppProvider({ children }) {
     }
   }, [user])
 
+  const userRole = user?.role
+  const userEmail = user?.email
+  const isAdmin =
+    userRole === 'admin' || userRole === 'agent' || userRole === 'approval_admin'
+
   // Sync user balance & transactions from server on mount/session change + poll every 4s for approval updates
   useEffect(() => {
-    if (!user?.email || user?.role === 'agent' || user?.role === 'approval_admin') return
+    if (!userEmail || isAdmin) return
     let active = true
     const syncUser = () => {
-      apiRequest(`/api/user/sync?email=${encodeURIComponent(user.email)}`)
+      apiRequest(`/api/user/sync?email=${encodeURIComponent(userEmail)}`)
         .then((data) => {
           if (!active || !data?.ok) return
           setUser(data.user)
@@ -146,14 +158,12 @@ export function AppProvider({ children }) {
       active = false
       clearInterval(interval)
     }
-  }, [user?.email, user?.role])
+  }, [userEmail, isAdmin])
 
-  const userRole = user?.role
-  const userEmail = user?.email
   const activeChatThreadId = user ? user.email : guestChatId
 
   const refreshAdminDeposits = useCallback(async () => {
-    if (userRole !== 'approval_admin' || !userEmail) return
+    if (!isAdmin || !userEmail) return
     try {
       const data = await apiRequest(
         `/api/admin/deposits?adminEmail=${encodeURIComponent(userEmail)}`
@@ -164,10 +174,10 @@ export function AppProvider({ children }) {
     } catch {
       // ignore transient polling error
     }
-  }, [userRole, userEmail])
+  }, [isAdmin, userEmail])
 
   useEffect(() => {
-    if (userRole !== 'approval_admin') return
+    if (!isAdmin) return
     const t = setTimeout(() => {
       refreshAdminDeposits()
     }, 0)
@@ -176,12 +186,12 @@ export function AppProvider({ children }) {
       clearTimeout(t)
       clearInterval(interval)
     }
-  }, [userRole, refreshAdminDeposits])
+  }, [isAdmin, refreshAdminDeposits])
 
   const refreshChats = useCallback(async () => {
     try {
-      if (userRole === 'agent') {
-        const data = await apiRequest('/api/chats?role=agent')
+      if (isAdmin) {
+        const data = await apiRequest('/api/chats?role=admin')
         if (data?.ok) {
           setChatThreads(data.threads || [])
         }
@@ -196,11 +206,11 @@ export function AppProvider({ children }) {
     } catch {
       // ignore transient network errors during polling
     }
-  }, [userRole, activeChatThreadId])
+  }, [isAdmin, activeChatThreadId])
 
-  // Poll server every 2.5s when agent is on Support Desk or customer has chat open
+  // Poll server every 2.5s when admin is logged in or customer has chat open
   useEffect(() => {
-    const shouldPoll = user?.role === 'agent' || chatOpen || currentPage === 'agent-reply'
+    const shouldPoll = isAdmin || chatOpen || currentPage === 'admin-home'
     if (!shouldPoll) return
 
     const initialTimer = setTimeout(() => {
@@ -211,7 +221,7 @@ export function AppProvider({ children }) {
       clearTimeout(initialTimer)
       clearInterval(interval)
     }
-  }, [user?.role, chatOpen, currentPage, refreshChats])
+  }, [isAdmin, chatOpen, currentPage, refreshChats])
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
@@ -221,11 +231,13 @@ export function AppProvider({ children }) {
     if (options.withdrawAmount !== undefined) {
       setWithdrawPreset(String(options.withdrawAmount))
     }
-    if (page === 'agent-reply') {
-      window.location.hash = 'agent-portal'
-    } else if (page === 'admin-approve') {
-      window.location.hash = 'admin-approve'
-    } else if (window.location.hash === '#agent-portal' || window.location.hash === '#admin-approve') {
+    if (page === 'admin-home') {
+      window.location.hash = 'admin'
+    } else if (
+      window.location.hash === '#admin' ||
+      window.location.hash === '#agent-portal' ||
+      window.location.hash === '#admin-approve'
+    ) {
       window.history.replaceState(null, '', window.location.pathname)
     }
     setCurrentPage(page)
@@ -259,17 +271,15 @@ export function AppProvider({ children }) {
       if (!res.ok) return { ok: false, error: res.error || 'Invalid credentials.' }
 
       setUser(res.user)
-      if (res.user.role === 'agent') {
+      if (
+        res.user.role === 'admin' ||
+        res.user.role === 'agent' ||
+        res.user.role === 'approval_admin'
+      ) {
         setTransactions([])
         setShowWelcomeModal(false)
-        navigate('agent-reply')
-        return { ok: true, role: 'agent' }
-      }
-      if (res.user.role === 'approval_admin') {
-        setTransactions([])
-        setShowWelcomeModal(false)
-        navigate('admin-approve')
-        return { ok: true, role: 'approval_admin' }
+        navigate('admin-home')
+        return { ok: true, role: 'admin' }
       }
 
       setTransactions(res.transactions || [])
@@ -394,7 +404,7 @@ export function AppProvider({ children }) {
 
   const sendAgentReply = async (threadId, text) => {
     const trimmed = text.trim()
-    if (!trimmed || user?.role !== 'agent') return
+    if (!trimmed || !isAdmin) return
 
     try {
       const res = await apiRequest('/api/chats/reply', {
@@ -431,7 +441,7 @@ export function AppProvider({ children }) {
   }
 
   const approveDeposit = async (transactionId) => {
-    if (user?.role !== 'approval_admin') return { ok: false, error: 'Unauthorized' }
+    if (!isAdmin) return { ok: false, error: 'Unauthorized' }
     try {
       const res = await apiRequest('/api/admin/deposits/approve', {
         method: 'POST',
@@ -447,7 +457,7 @@ export function AppProvider({ children }) {
   }
 
   const rejectDeposit = async (transactionId) => {
-    if (user?.role !== 'approval_admin') return { ok: false, error: 'Unauthorized' }
+    if (!isAdmin) return { ok: false, error: 'Unauthorized' }
     try {
       const res = await apiRequest('/api/admin/deposits/reject', {
         method: 'POST',
@@ -470,6 +480,7 @@ export function AppProvider({ children }) {
         currentPage,
         navigate,
         user,
+        isAdmin,
         signup,
         signin,
         demoSignin,

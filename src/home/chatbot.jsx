@@ -25,8 +25,10 @@ export default function Chatbot() {
     }
   }, [chatOpen, activeChatThread.messages.length])
 
-  // Hide customer widget when viewing the Agent Reply Portal or Deposit Approval Portal
-  if (currentPage === 'agent-reply' || currentPage === 'admin-approve') return null
+  // Hide customer widget when viewing the Admin Console
+  if (currentPage === 'admin-home' || currentPage === 'agent-reply' || currentPage === 'admin-approve') {
+    return null
+  }
 
   const handleSend = (e) => {
     e.preventDefault()

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useApp } from '../context/AppContext'
 
 export default function Navbar() {
-  const { theme, toggleTheme, currentPage, navigate, user, signout } = useApp()
+  const { theme, toggleTheme, currentPage, navigate, user, isAdmin, signout } = useApp()
   const [mobileOpen, setMobileOpen] = useState(false)
 
   const publicLinks = [
@@ -12,19 +12,14 @@ export default function Navbar() {
     { id: 'support', label: 'Support' },
   ]
 
-  const isAgent = user?.role === 'agent'
-  const isApprovalAdmin = user?.role === 'approval_admin'
-
-  const userLinks = isAgent
-    ? [{ id: 'agent-reply', label: 'Support Reply Desk' }]
-    : isApprovalAdmin
-      ? [{ id: 'admin-approve', label: 'Deposit Approvals' }]
-      : [
-          { id: 'dashboard', label: 'Dashboard' },
-          { id: 'deposit', label: 'Deposit' },
-          { id: 'withdrawal', label: 'Payment / Withdraw' },
-          { id: 'transactions', label: 'Transactions' },
-        ]
+  const userLinks = isAdmin
+    ? [{ id: 'admin-home', label: 'Admin Console' }]
+    : [
+        { id: 'dashboard', label: 'Dashboard' },
+        { id: 'deposit', label: 'Deposit' },
+        { id: 'withdrawal', label: 'Payment / Withdraw' },
+        { id: 'transactions', label: 'Transactions' },
+      ]
 
   const handleNav = (page) => {
     navigate(page)
@@ -112,7 +107,7 @@ export default function Navbar() {
 
           {user ? (
             <div className="hidden sm:flex items-center gap-2.5">
-              {!isAgent && !isApprovalAdmin && (
+              {!isAdmin && (
                 <button
                   onClick={() => handleNav('dashboard')}
                   className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200 cursor-pointer"

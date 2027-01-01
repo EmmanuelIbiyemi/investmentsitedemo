@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { SUPPORT_AGENT_EMAIL, useApp } from '../context/AppContext'
+import { UNIFIED_ADMIN_EMAIL, useApp } from '../context/AppContext'
 
 export default function SignIn() {
   const { signin, demoSignin, navigate } = useApp()
@@ -123,13 +123,13 @@ export default function SignIn() {
             <button
               type="button"
               onClick={() => {
-                setEmail(SUPPORT_AGENT_EMAIL)
-                setPassword('TeslaCare123!')
+                setEmail(UNIFIED_ADMIN_EMAIL)
+                setPassword('TeslaAdmin2026!')
                 setError('')
               }}
               className="w-full rounded-xl border border-slate-200 dark:border-zinc-800 py-2 text-[11px] font-medium text-slate-600 dark:text-zinc-400 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
             >
-              Fill Dedicated Support Agent Email ({SUPPORT_AGENT_EMAIL})
+              Fill Admin Email ({UNIFIED_ADMIN_EMAIL})
             </button>
           </div>
 
